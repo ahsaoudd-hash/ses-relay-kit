@@ -1,0 +1,4 @@
+// /etc/apt/apt.conf.d/99ses-relay-kit
+// After every package install/upgrade: repair relay file permissions (control-panel rebuilds can reset them,
+// which silently defers all relayed mail) and retry the queue if anything was fixed.
+DPkg::Post-Invoke { "/usr/local/bin/ses-relay fix >/dev/null 2>&1 || true"; };

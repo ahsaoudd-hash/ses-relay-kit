@@ -1,0 +1,22 @@
+[Unit]
+Description=Amazon SES event webhook (ses-relay-kit)
+After=network-online.target
+
+[Service]
+# useradd --system --no-create-home --shell /usr/sbin/nologin ses-relay
+# chown root:ses-relay /etc/ses-relay-kit/hook.token && chmod 640 /etc/ses-relay-kit/hook.token
+User=ses-relay
+Group=ses-relay
+ExecStart=/usr/local/bin/ses-relay hook
+StateDirectory=ses-relay-kit
+StateDirectoryMode=0755
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/ses-relay-kit
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ses-relay-kit"
+version = "0.1.0"
+description = "Send a mail server's outgoing mail through Amazon SES, one sender domain at a time: DKIM/SPF setup, HestiaCP/Exim/Postfix switching, bounce and delivery events, suppression-list cleanup and post-update checks."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.8"
+dependencies = ["boto3"]
+
+[project.optional-dependencies]
+hook = ["cryptography"]
+
+[project.scripts]
+ses-relay = "ses_relay_kit.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
