@@ -1,5 +1,7 @@
 # ses-relay-kit
 
+[![tests](https://github.com/ahsaoudd-hash/ses-relay-kit/actions/workflows/tests.yml/badge.svg)](https://github.com/ahsaoudd-hash/ses-relay-kit/actions/workflows/tests.yml)
+
 Send your mail server's outgoing mail through **Amazon SES**, one sender domain at a time, and keep watching it.
 It handles the parts that usually go wrong:
 
@@ -19,23 +21,25 @@ It handles the parts that usually go wrong:
 
 ## Status
 
-**0.1 alpha.** This is a clean, panel-neutral rewrite of scripts that run in production on a HestiaCP + Exim
-server. That server sends for tens of domains through SES, with tenants, the webhook and suppression cleanup.
+**1.0, stable.** What it was tested with:
 
-- **Tested:**
-  - Unit tests cover SPF planning, the webhook (including real signature checks), Postfix maps, suppression rules and the checks.
-  - The SMTP password derivation was checked against a working production relay.
-- **Not tested yet:** the rewritten AWS calls and the Exim/Postfix adapters on a live server. Try it on one domain first, and please report problems.
+- **On every push** ([tests/lab](tests/lab)), on Ubuntu 22.04 and 24.04: a real Exim or Postfix, nginx and the systemd service, set up with the steps and settings from this README and `docs/`, against a local stand-in for the AWS APIs and the SES SMTP endpoint. It covers account and domain setup, switching, TLS and login, tenants, splitting at 50 recipients, signed events, suppression cleanup, `check`, `fix` and going back.
+- **On a production HestiaCP server** with 71 domains on SES, read-only: `check`, `domain status`, `list`, `suppressions list`, tenants and the derived SMTP password.
+- **Not run in a test:** `switch` and `unswitch` on HestiaCP (they call Hestia's own relay commands), and creating records through the Cloudflare API. Start with one domain there.
 
 ## Quick start
 
 ```sh
-pip install .                     # Python >= 3.8; boto3; `pip install .[hook]` adds cryptography for the webhook
-mkdir -p /etc/ses-relay-kit && cp examples/ses-relay.conf /etc/ses-relay-kit/
+# Python >= 3.8 (Debian/Ubuntu: apt install python3-venv)
+python3 -m venv /opt/ses-relay-kit && /opt/ses-relay-kit/bin/pip install '.[hook]'
+ln -s /opt/ses-relay-kit/bin/ses-relay /usr/local/bin/
+mkdir -p /etc/ses-relay-kit && cp examples/ses-relay.conf /etc/ses-relay-kit/     # edit it
 # put AWS keys in /etc/ses-relay-kit/aws.env (chmod 600), see docs/aws.md
-cp packaging/ses-relay-hook.service /etc/systemd/system/ && systemctl enable --now ses-relay-hook
+# Exim or Postfix without HestiaCP: first add the settings from docs/exim.md or docs/postfix.md
 # add packaging/nginx-hook.conf to a site with a valid certificate, then:
-ses-relay setup-account           # SNS topic, configuration set, webhook subscription
+useradd --system --no-create-home --shell /usr/sbin/nologin ses-relay
+cp packaging/ses-relay-hook.service /etc/systemd/system/ && systemctl enable --now ses-relay-hook   # waits for the next step
+ses-relay setup-account           # SNS topic, configuration set, webhook token and subscription
 ses-relay domain setup example.com
 ses-relay domain status example.com   # wait for DKIM SUCCESS (usually minutes)
 ses-relay switch example.com
@@ -87,12 +91,13 @@ address.
 ```
 
 `DeliveryDelay` adds `delay` and `diag`. `Complaint` adds `ftype`. `Reject` adds `reason`. With tenants, events carry `tenant`.
-
+  - AWS keys and the Cloudflare token live in separate files, readable only by root. The webhook token has its own file.
 ## Security
 
 - **Secrets:**
   - AWS keys, the Cloudflare token and the webhook token live in separate files, readable only by root.
-  - The webhook service needs only its own token.
+  - The webhook service runs as its own user and can read only its own token.
+  - The stored events hold addresses and subjects; only root and that user can read them.
 - **Webhook checks:** it accepts only POSTs signed by SNS for your configured topic, plus basic auth.
 - **SMTP password:** it is derived from the IAM secret and written only to the MTA's relay file or map.
 

@@ -80,6 +80,9 @@ def run(cfg, adapter, use_aws=True):
             if a.get("EnforcementStatus") != "HEALTHY" or not a.get("SendingEnabled", True):
                 findings.append(("CRIT", "ses_account", "SES account status %s, sending %s"
                                  % (a.get("EnforcementStatus"), "enabled" if a.get("SendingEnabled") else "DISABLED")))
+            elif not a.get("ProductionAccessEnabled", True):
+                findings.append(("WARN", "ses_sandbox", "the SES account is in the sandbox: it only sends to verified "
+                                 "addresses - request production access in the SES console"))
             elif q.get("Max24HourSend") and q.get("SentLast24Hours", 0) / q["Max24HourSend"] >= 0.8:
                 findings.append(("WARN", "ses_quota", "used %d of %d emails in 24h"
                                  % (q["SentLast24Hours"], q["Max24HourSend"])))

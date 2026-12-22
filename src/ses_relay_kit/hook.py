@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -110,17 +111,26 @@ class Hook:
         self.host = sns_host(self.topic)
         self.on_event = cfg.get("hook", "on_event")
         self.keep = cfg.int("hook", "keep_days")
+        self.lock = threading.Lock()
         os.makedirs(self.dir, exist_ok=True)
 
     def store(self, rec):
         path = os.path.join(self.dir, "events-%s.jsonl" % time.strftime("%Y-%m-%d", time.gmtime()))
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        with self.lock:
+            new_day = not os.path.exists(path)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            if new_day:
+                self.expire()
         if self.on_event and rec["type"] in ("Bounce", "Complaint", "Reject"):
-            try:
-                subprocess.run(self.on_event, shell=True, input=json.dumps(rec), text=True, timeout=60)
-            except Exception as e:
-                print("on_event failed: %s" % e, file=sys.stderr, flush=True)
+            # not in the request: SNS sends an event again when the answer takes more than 15 seconds
+            threading.Thread(target=self.run_on_event, args=(rec,), daemon=True).start()
+
+    def run_on_event(self, rec):
+        try:
+            subprocess.run(self.on_event, shell=True, input=json.dumps(rec), text=True, timeout=60)
+        except Exception as e:
+            print("on_event failed: %s" % e, file=sys.stderr, flush=True)
 
     def expire(self):
         cut = time.time() - self.keep * 86400
@@ -132,7 +142,7 @@ class Hook:
     def handle(self, headers, body, verifier=verify):
         """-> HTTP status"""
         good = "Basic " + base64.b64encode(("sns:%s" % self.token).encode()).decode()
-        if not hmac.compare_digest(headers.get("Authorization", ""), good):
+        if not hmac.compare_digest(headers.get("Authorization", "").encode("utf-8", "replace"), good.encode()):
             return 401
         try:
             m = json.loads(body)
@@ -159,6 +169,8 @@ def serve(cfg):
     host, port = cfg.get("hook", "listen").rsplit(":", 1)
 
     class H(BaseHTTPRequestHandler):
+        timeout = 30
+
         def log_message(self, *a):
             pass
 
@@ -170,7 +182,8 @@ def serve(cfg):
             self.end_headers()
 
         def do_POST(self):
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self.headers.get("Content-Length") or "0"
+            n = int(n) if n.isdigit() else 0
             if not 0 < n <= 262144:
                 return self.reply(413)
             self.reply(hook.handle(self.headers, self.rfile.read(n)))

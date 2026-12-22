@@ -13,9 +13,10 @@
   ses-relay fix                           repair relay file permissions and retry deferred mail
   ses-relay suppressions list|clean [--apply]
 """
+import re
 import sys
 
-from . import aws, mta
+from . import __version__, aws, mta
 from .config import Config
 
 
@@ -24,10 +25,31 @@ def die(msg):
     sys.exit(1)
 
 
+def domain_name(s):
+    d = s.lower().rstrip(".")
+    if not re.match(r"^(?=.{4,253}$)([a-z0-9_]([a-z0-9_-]*[a-z0-9])?\.)+[a-z0-9-]{2,}$", d):
+        die("%r is not a domain name" % s)
+    return d
+
+
 def main(argv=None):
+    try:
+        return command(argv)
+    except (RuntimeError, OSError) as e:
+        die("ses-relay: %s" % e)
+    except Exception as e:
+        if aws.error_code(e) or type(e).__module__.startswith("botocore"):
+            die("ses-relay: AWS: %s" % e)
+        raise
+
+
+def command(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__.strip())
+        return 0
+    if argv[0] in ("--version", "version"):
+        print("ses-relay-kit " + __version__)
         return 0
     cmd, args = argv[0], argv[1:]
     cfg = Config()
@@ -41,7 +63,7 @@ def main(argv=None):
             cfg.smtp_host(), cfg.get("mta", "port"), key, aws.smtp_password(secret, cfg.region())))
     elif cmd == "domain" and len(args) == 2 and args[0] in ("setup", "status"):
         from . import ses
-        d = args[1].lower()
+        d = domain_name(args[1])
         if args[0] == "setup":
             ses.setup_domain(cfg, d)
             print("\nDKIM usually verifies within 5-30 minutes. Then: ses-relay switch %s" % d)
@@ -49,7 +71,7 @@ def main(argv=None):
             return 0 if ses.status(cfg, d, mta.load(cfg)) else 1
     elif cmd == "switch" and len(args) == 1:
         from . import ses
-        d = args[0].lower()
+        d = domain_name(args[0])
         if not ses.is_verified(cfg, d):
             die("%s is not verified in SES yet (ses-relay domain status %s)" % (d, d))
         if cfg.flag("aws", "tenants"):
@@ -61,14 +83,14 @@ def main(argv=None):
         print("%s now relays through %s. Old settings saved in %s\nUndo: ses-relay unswitch %s %s"
               % (d, cfg.smtp_host(), b, d, b))
     elif cmd == "unswitch" and len(args) in (1, 2):
-        print(mta.load(cfg).unswitch(args[0].lower(), args[1] if len(args) > 1 else None))
+        print(mta.load(cfg).unswitch(domain_name(args[0]), args[1] if len(args) > 1 else None))
     elif cmd == "list":
         for d, h in sorted(mta.load(cfg).relayed().items()):
             print("%-40s %s" % (d, h))
     elif cmd == "tenant" and args:
         from . import ses
         for d in args:
-            print("%-40s %s" % (d, ses.ensure_tenant(cfg, d.lower())))
+            print("%-40s %s" % (d, ses.ensure_tenant(cfg, domain_name(d))))
     elif cmd == "hook":
         from . import hook
         hook.serve(cfg)

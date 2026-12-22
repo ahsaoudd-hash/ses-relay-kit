@@ -4,12 +4,13 @@ After=network-online.target
 
 [Service]
 # useradd --system --no-create-home --shell /usr/sbin/nologin ses-relay
-# chown root:ses-relay /etc/ses-relay-kit/hook.token && chmod 640 /etc/ses-relay-kit/hook.token
+# `ses-relay setup-account` creates the token file, readable by this group; until then the service keeps restarting
 User=ses-relay
 Group=ses-relay
 ExecStart=/usr/local/bin/ses-relay hook
 StateDirectory=ses-relay-kit
-StateDirectoryMode=0755
+# the events hold addresses and subjects
+StateDirectoryMode=0750
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes

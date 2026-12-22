@@ -33,24 +33,29 @@ queue. Install [packaging/apt-hook](../packaging/apt-hook) so this runs after ev
 ## Plain Exim (`adapter = exim`)
 
 `ses-relay switch` writes `/etc/exim4/ses-relay/<domain>` (`root:Debian-exim 640`, set `[mta] exim_group` on
-other distributions). Add this to your Exim configuration:
+other distributions). Create the directory first: without it, Exim defers all outgoing mail.
+
+```sh
+mkdir -p /etc/exim4/ses-relay
+```
+
+Then add this to your Exim configuration (tested with Exim 4.95 and 4.97). `dsearch` takes the file name from the
+directory itself, because Exim 4.94 and later refuse file names built from the sender's address.
 
 ```
 # main section
-SES_FILE = /etc/exim4/ses-relay/${lc:$sender_address_domain}
-SES_HOST = ${lookup{host}lsearch{SES_FILE}}
-SES_PORT = ${lookup{port}lsearch{SES_FILE}}
-SES_USER = ${lookup{user}lsearch{SES_FILE}}
-SES_PASS = ${lookup{pass}lsearch{SES_FILE}}
+SES_DOMAIN = ${lookup{${lc:$sender_address_domain}}dsearch{/etc/exim4/ses-relay}}
+# address_data is the domain, set by the router below
+SES_FILE = /etc/exim4/ses-relay/$address_data
 
 # begin routers - before your dnslookup router
 ses_relay:
   driver = manualroute
   domains = ! +local_domains
-  condition = ${if !eq{$sender_address_domain}{}}
-  require_files = SES_FILE
+  condition = ${if and{{!eq{$sender_address_domain}{}}{!eq{SES_DOMAIN}{}}}}
+  address_data = SES_DOMAIN
   transport = ses_relay_smtp
-  route_list = * SES_HOST::SES_PORT
+  route_list = * ${lookup{host}lsearch{SES_FILE}}::${lookup{port}lsearch{SES_FILE}}
   no_more
 
 # begin transports
@@ -58,12 +63,15 @@ ses_relay_smtp:
   driver = smtp
   hosts_require_auth = *
   hosts_require_tls = *
+  tls_verify_certificates = system
+  tls_verify_hosts = *
   max_rcpt = 50
-  # headers_add = X-SES-TENANT: ${sg{${lc:$sender_address_domain}}{[.]}{-}}
+  # with [aws] tenants = yes:
+  # headers_add = X-SES-TENANT: ${sg{$address_data}{[.]}{-}}
 
 # begin authenticators
 ses_login:
   driver = plaintext
   public_name = LOGIN
-  hide client_send = : SES_USER : SES_PASS
+  hide client_send = : ${lookup{user}lsearch{SES_FILE}} : ${lookup{pass}lsearch{SES_FILE}}
 ```

@@ -53,6 +53,7 @@ class SpfTest(unittest.TestCase):
                          "v=spf1 include:amazonses.com -all")
         self.assertEqual(spf.wanted("v=spf1 mx", "x"), "v=spf1 mx include:amazonses.com")
         self.assertEqual(spf.wanted(new, "x"), new)
+        self.assertEqual(spf.wanted("v=spf1 mx ~all exp=e.example", "x"), "v=spf1 mx include:amazonses.com ~all exp=e.example")
         for bad in ("two.example", "broken.example", "big.example"):
             with self.assertRaises(ValueError):
                 spf.plan(bad, r, "v=spf1 include:amazonses.com -all")
@@ -160,6 +161,13 @@ class PostfixTest(unittest.TestCase):
         self.assertEqual(a.entries(a.SASL), {"[email-smtp.eu-west-1.amazonaws.com]:587": "AKIDEXAMPLE:pw"})
         a.unswitch("example.com")
         self.assertEqual(list(a.relayed()), ["example.net"])
+        b = a.switch("example.net", "smtp.other.example", 587, "u", "p")
+        a.unswitch("example.net", b)                                  # the relay it had before, password included
+        self.assertEqual(a.entries(a.SASL), {"[email-smtp.eu-west-1.amazonaws.com]:587": "AKIDEXAMPLE:pw"})
+        a.unswitch("example.net")
+        self.assertEqual((a.relayed(), a.entries(a.SASL)), ({}, {}))
+        with self.assertRaises(RuntimeError):
+            a.unswitch("example.net", "/no/such/backup")
 
 
 class HestiaTest(unittest.TestCase):

@@ -12,9 +12,9 @@ def wanted(old, default):
     """the SPF record a domain should have so SES may send for it"""
     if not old:
         return default
-    if INCLUDE in old.split():
+    if INCLUDE in old.lower().replace("+include:", "include:").split():
         return old
-    m = re.search(r"\s[-~?+]?all\s*$", old)
+    m = re.search(r"\s[-~?+]?all(?=\s|$)", old, re.I)          # terms after "all" are never evaluated
     if m:
         return old[:m.start()] + " " + INCLUDE + old[m.start():]
     return old + " " + INCLUDE

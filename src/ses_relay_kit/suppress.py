@@ -14,7 +14,7 @@ from . import aws
 KEEP = re.compile(r"5\.1\.1|5\.1\.10|user unknown|no such user|does not exist|unknown user|recipient not found|"
                   r"invalid recipient|address rejected: user|mailbox not found|no mailbox|mailbox unavailable|"
                   r"account (is )?disabled|bad domain|domain not found|nodomain|host not found|noemail")
-POLICY = re.compile(r"5\.4\.1|access denied|5\.7\.\d+|blocked|block list|blacklist|policy|spam|reputation|rate|"
+POLICY = re.compile(r"5\.4\.1|access denied|5\.7\.\d+|blocked|block list|blacklist|policy|spam|reputation|\brate\b|"
                     r"too many|try again|temporar|mailbox ?full|quota|insufficient|4\.\d\.\d|greylist|"
                     r"timeout|timed out|connection|messagetoolarge|contentrejected|attachmentrejected")
 

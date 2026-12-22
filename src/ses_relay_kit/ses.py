@@ -3,9 +3,15 @@ import json
 import os
 import re
 import secrets
+import shutil
 import time
+import urllib.error
+import urllib.request
 
 from . import aws, dnsprov, dnsq, spf
+
+
+HOOK_GROUP = "ses-relay"                # the webhook service's group, see packaging/ses-relay-hook.service
 
 
 # ---------- account ----------
@@ -43,15 +49,28 @@ def setup_account(cfg, confirm_wait=60):
         fd = os.open(tok_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.write(fd, (secrets.token_urlsafe(32) + "\n").encode())
         os.close(fd)
-        print("webhook token   created %s (restart the webhook service so it reads it)" % tok_file)
+        try:                                        # the webhook runs as this user and needs only this file
+            shutil.chown(tok_file, "root", HOOK_GROUP)
+            os.chmod(tok_file, 0o640)
+            who = "readable by group %s" % HOOK_GROUP
+        except (LookupError, PermissionError, AttributeError):
+            who = "readable by root only: there is no group %s" % HOOK_GROUP
+        print("webhook token   created %s (%s)" % (tok_file, who))
     host_path = re.sub(r"^https://", "", url)
-    subs = sns.list_subscriptions_by_topic(TopicArn=arn)["Subscriptions"]
-    if not any(host_path.split("/")[0] in x["Endpoint"] for x in subs):
+
+    def state():
+        """None | 'PendingConfirmation' | the subscription's ARN"""
+        have = [x["SubscriptionArn"] for x in sns.list_subscriptions_by_topic(TopicArn=arn)["Subscriptions"]
+                if host_path in x["Endpoint"]]
+        return next((a for a in have if a != "PendingConfirmation"), have[0] if have else None)
+    if state() in (None, "PendingConfirmation"):        # subscribing again sends a new confirmation
+        if not webhook_up(url):
+            print("webhook         %s does not answer - is the ses-relay-hook service running and the web server "
+                  "forwarding to it?" % url)
         sns.subscribe(TopicArn=arn, Protocol="https",
                       Endpoint="https://sns:%s@%s" % (cfg.secret_file("hook", "token_file"), host_path))
     for _ in range(max(1, confirm_wait // 5)):
-        subs = sns.list_subscriptions_by_topic(TopicArn=arn)["Subscriptions"]
-        if subs and all(x["SubscriptionArn"] != "PendingConfirmation" for x in subs):
+        if state() not in (None, "PendingConfirmation"):
             print("webhook         subscription confirmed")
             break
         time.sleep(5)
@@ -60,8 +79,26 @@ def setup_account(cfg, confirm_wait=60):
     return arn
 
 
+def webhook_up(url, wait=30):
+    """the webhook answers 401 to a request without credentials; it needs a moment to pick up a new token"""
+    for left in range(wait // 2, -1, -1):
+        try:
+            urllib.request.urlopen(urllib.request.Request(url, b"{}"), timeout=10)
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                return True
+        except OSError:
+            pass
+        if left:
+            time.sleep(2)
+    return False
+
+
 def set_topic_in_config(cfg, arn):
-    if cfg.get("aws", "topic_arn") == arn or not os.path.exists(cfg.path):
+    if cfg.get("aws", "topic_arn") == arn:
+        return
+    if not os.path.exists(cfg.path):
+        print("config          %s does not exist - put  topic_arn = %s  under [aws]" % (cfg.path, arn))
         return
     with open(cfg.path) as f:
         text = f.read()
@@ -88,19 +125,19 @@ def setup_domain(cfg, domain, dns=None, resolve=None):
     resolve = resolve or resolver(cfg)
     try:
         r = ses.create_email_identity(EmailIdentity=domain, DkimSigningAttributes={"NextSigningKeyLength": "RSA_2048_BIT"})
-        tokens = r["DkimAttributes"]["Tokens"]
+        tokens = r["DkimAttributes"].get("Tokens") or []
         print("identity        created")
     except Exception as e:
         if aws.error_code(e) != "AlreadyExistsException":
             raise
-        tokens = ses.get_email_identity(EmailIdentity=domain)["DkimAttributes"]["Tokens"]
+        tokens = ses.get_email_identity(EmailIdentity=domain)["DkimAttributes"].get("Tokens") or []
         print("identity        exists")
     for t in tokens:
         print("DKIM CNAME      %s ... %s" % (t[:8], dns.cname(domain, "%s._domainkey.%s" % (t, domain),
                                                              "%s.dkim.amazonses.com" % t)))
     ses.put_email_identity_configuration_set_attributes(EmailIdentity=domain,
                                                         ConfigurationSetName=cfg.get("aws", "configuration_set"))
-    if cfg.get("aws", "topic_arn"):
+    if cfg.get("aws", "topic_arn") and cfg.get("hook", "public_url"):
         # bounces now come as events; without this SES would also mail every bounce back to the sender
         ses.put_email_identity_feedback_attributes(EmailIdentity=domain, EmailForwardingEnabled=False)
     try:
