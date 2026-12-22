@@ -25,7 +25,9 @@ def sh(cmd, check=True, env=None):
     r = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
                        stdin=subprocess.DEVNULL)
     if check and r.returncode:
-        raise SystemExit("FAIL command: %s\n%s" % (cmd, r.stdout[-3000:]))
+        unit = re.search(r"systemctl (?:re)?start (\S+)", cmd)
+        log = subprocess.getoutput("journalctl --no-pager -n 20 -u %s; ss -ltnp" % unit.group(1)) if unit else ""
+        raise SystemExit("FAIL command: %s\n%s\n%s" % (cmd, r.stdout[-3000:], log))
     return r.stdout
 
 
